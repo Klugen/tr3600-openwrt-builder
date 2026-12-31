@@ -16,6 +16,7 @@ REQUIRED_SYMBOLS=(
 	"CONFIG_PACKAGE_uboot-envtools=y"
 	"CONFIG_PACKAGE_ubi-utils=y"
 	"CONFIG_PACKAGE_luci=y"
+	"CONFIG_LUCI_LANG_zh_Hans=y"
 	"CONFIG_PACKAGE_luci-i18n-base-zh-cn=y"
 	"CONFIG_PACKAGE_nikki=y"
 	"CONFIG_PACKAGE_luci-app-nikki=y"
@@ -51,6 +52,8 @@ done
 
 if [ "${MISSING}" -gt 0 ]; then
 	echo "ERROR: ${MISSING} required config symbol(s) were not enabled after 'make defconfig'." >&2
+	echo "Diagnostic LUCI_LANG / zh-cn entries in .config:" >&2
+	grep -E 'LUCI_LANG|zh-cn|nikki' "${CONFIG_FILE}" | head -n 30 >&2 || true
 	echo "Aborting before full compilation to save build time." >&2
 	exit 1
 fi
