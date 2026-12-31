@@ -152,6 +152,22 @@ rm -rf "${ARGON_DIR}"
 git clone --depth 1 https://github.com/jerrykuku/luci-theme-argon.git "${ARGON_DIR}"
 echo "OK: Cloned jerrykuku/luci-theme-argon into package/luci-theme-argon"
 
+clone_pkg() {
+	local url="$1"
+	local name="$2"
+	local dest="${OPENWRT_DIR}/package/${name}"
+	rm -rf "${dest}"
+	git clone --depth 1 "${url}" "${dest}"
+	if ! find "${dest}" -maxdepth 2 -name Makefile -exec grep -q "BuildPackage" {} + 2>/dev/null; then
+		echo "ERROR: Cloned ${url} into ${dest}, but no OpenWrt package Makefile was found." >&2
+		exit 1
+	fi
+	echo "OK: Cloned ${url} into package/${name}"
+}
+
+clone_pkg "https://github.com/gSpotx2f/luci-app-temp-status.git" "luci-app-temp-status"
+clone_pkg "https://github.com/zkcaryq/luci-app-fancontrol.git" "luci-app-fancontrol"
+
 echo "=== [5/6] Install custom rootfs overlay files ==="
 rm -rf "${OPENWRT_DIR}/files"
 mkdir -p "${OPENWRT_DIR}/files"

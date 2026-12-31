@@ -12,6 +12,7 @@
 - **默认后台地址**：`http://192.168.6.1`（避免与常见光猫/酒店 `192.168.1.1` 冲突）
 - **主机名 / 时区 / 语言**：`TR3600` / `Asia/Taipei`（台湾 UTC+8） / 简体中文 + Argon 主题
 - **核心代理组件**：`nikki`、`luci-app-nikki`、`luci-i18n-nikki-zh-cn`、`kmod-nft-tproxy`、`kmod-nft-socket`、`kmod-tun`、`kmod-inet-diag`（默认关闭防火墙硬件卸载，防止 TProxy 漏流量）
+- **温度监控与风扇调速**：`kmod-hwmon-core`、`kmod-hwmon-pwmfan`、`luci-app-temp-status`（**状态 → 概览** 实时查看 CPU/Wi-Fi 温度）、`luci-app-fancontrol`（**系统 → 风扇控制** 自定义启停温度曲线或手动切换静音/强冷，默认保持 `system` 内核自动温控）
 - **USB 扩展**：
   - 手机/随身 Wi-Fi 共享网络：RNDIS、CDC_NCM、CDC_Ether、CDC_MBIM、QMI_WWAN、iPhone (`ipheth`)
   - 外接存储共享：`ext4` / `exfat` / `ntfs3` / `vfat` + `block-mount` + `Samba4`

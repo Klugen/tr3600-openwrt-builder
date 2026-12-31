@@ -185,6 +185,14 @@ def verify_rootfs(root_bytes: bytes, intermediate_mode: bool) -> list[str]:
                     print("  [OK]   Nikki / luci-app-nikki files present in rootfs")
                 else:
                     errors.append("Missing Nikki / luci-app-nikki files in rootfs")
+                if any("temp-status" in f for f in files_set):
+                    print("  [OK]   luci-app-temp-status files present in rootfs")
+                else:
+                    errors.append("Missing luci-app-temp-status files in rootfs")
+                if any("fancontrol" in f for f in files_set):
+                    print("  [OK]   luci-app-fancontrol files present in rootfs")
+                else:
+                    errors.append("Missing luci-app-fancontrol files in rootfs")
     else:
         print("  [INFO] unsquashfs not available; running compressed XZ stream scan fallback")
         corpus = bytearray()
@@ -201,7 +209,7 @@ def verify_rootfs(root_bytes: bytes, intermediate_mode: bool) -> list[str]:
 
         required_markers = [b"/dev/ubi0_0 0 0x80000 0x80000 1", b"dual_boot.current_slot"]
         if not intermediate_mode:
-            required_markers.extend([b"192.168.6.1", b"Asia/Taipei", b"nikki"])
+            required_markers.extend([b"192.168.6.1", b"Asia/Taipei", b"nikki", b"temp-status", b"fancontrol"])
 
         for marker in required_markers:
             if marker in corpus:
