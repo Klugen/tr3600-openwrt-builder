@@ -136,6 +136,60 @@ PYEOF
 	echo "OK: Verified syntax of patched nand.sh"
 fi
 
+echo "=== [3.5/6] Fix TR3600 v1 fan PWM pin in DTS (pwm1/Pin 7 -> pwm0/Pin 13) ==="
+python3 - "${OPENWRT_DIR}/target/linux/mediatek/dts" <<'PYEOF'
+import re
+import sys
+from pathlib import Path
+
+dts_dir = Path(sys.argv[1])
+tr3600_dts_files = sorted(dts_dir.glob("*cudy*tr3600*.dts"))
+if not tr3600_dts_files:
+    raise SystemExit(f"ERROR: No *cudy*tr3600*.dts found in {dts_dir}")
+
+dts_path = tr3600_dts_files[0]
+text = dts_path.read_text(encoding="utf-8")
+
+# Discover exact pinctrl label for pwm-pins (pwm0 / Pin 13) across mt7987*.dtsi
+pwm0_label = None
+for dtsi in sorted(dts_dir.glob("mt7987*.dtsi")):
+    content = dtsi.read_text(encoding="utf-8", errors="ignore")
+    m = re.search(r"(\w+)\s*:\s*pwm-pins\s*\{", content)
+    if m:
+        pwm0_label = m.group(1)
+        break
+if not pwm0_label:
+    pwm0_label = "pwm_pins"
+print(f"Detected pwm0 pinctrl label: &{pwm0_label} (editing {dts_path.name})")
+
+changed = False
+if re.search(r"pwms\s*=\s*<&pwm\s+0\s+50000", text):
+    print("INFO: DTS already uses <&pwm 0 50000 ...>; skipping pwms channel patch.")
+else:
+    new_text, count = re.subn(r"pwms\s*=\s*<&pwm\s+1\s+50000", "pwms = <&pwm 0 50000", text)
+    if count == 0:
+        raise SystemExit(f"ERROR: Could not find 'pwms = <&pwm 1 50000' in {dts_path}")
+    text = new_text
+    changed = True
+    print(f"OK: Patched fan pwms channel 1 -> 0 ({count} occurrence)")
+
+if re.search(rf"pinctrl-0\s*=\s*<&{re.escape(pwm0_label)}>", text):
+    print(f"INFO: DTS already references <&{pwm0_label}>; skipping pinctrl patch.")
+else:
+    new_text, count = re.subn(r"pinctrl-0\s*=\s*<&pwm1_pins>", f"pinctrl-0 = <&{pwm0_label}>", text)
+    if count == 0:
+        # Also handle inline pwm1_pins reference in &pwm block
+        new_text, count = re.subn(r"&pwm1_pins\b", f"&{pwm0_label}", text)
+    if count == 0:
+        raise SystemExit(f"ERROR: Could not find '&pwm1_pins' reference in {dts_path}")
+    text = new_text
+    changed = True
+    print(f"OK: Patched pwm pinctrl &pwm1_pins -> &{pwm0_label} ({count} occurrence)")
+
+if changed:
+    dts_path.write_text(text, encoding="utf-8")
+PYEOF
+
 echo "=== [4/6] Configure feeds (Nikki / mihomo & Argon theme) ==="
 FEEDS_CONF="${OPENWRT_DIR}/feeds.conf.default"
 if ! grep -q "nikkinikki-org/OpenWrt-nikki" "${FEEDS_CONF}"; then
@@ -167,6 +221,47 @@ clone_pkg() {
 
 clone_pkg "https://github.com/gSpotx2f/luci-app-temp-status.git" "luci-app-temp-status"
 clone_pkg "https://github.com/zkcaryq/luci-app-fancontrol.git" "luci-app-fancontrol"
+
+echo "=== [4.5/6] Patch luci-app-fancontrol for TR3600 (mdio_bus:01 & active-low pwm1_enable=2) ==="
+FANCTL_BIN="$(find "${OPENWRT_DIR}/package/luci-app-fancontrol" -path '*/usr/bin/fancontrol' -type f | head -n 1)"
+if [ -z "${FANCTL_BIN}" ] || [ ! -f "${FANCTL_BIN}" ]; then
+	echo "ERROR: Could not find usr/bin/fancontrol inside package/luci-app-fancontrol" >&2
+	exit 1
+fi
+python3 - "${FANCTL_BIN}" <<'PYEOF'
+import sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+text = p.read_text(encoding="utf-8")
+
+# 1. Support TR3600 2.5G PHY hwmon name mdio_bus:01 (with mdio_bus:07 fallback)
+old_eth = "\tpath=\"$(temp_path_by_hwmon_name 'mdio_bus:07')\""
+new_eth = "\tpath=\"$(temp_path_by_hwmon_name 'mdio_bus:01')\"; [ -n \"$path\" ] || path=\"$(temp_path_by_hwmon_name 'mdio_bus:07')\""
+if "mdio_bus:01" not in text:
+    if old_eth not in text:
+        raise SystemExit("ERROR: Could not find mdio_bus:07 sensor lookup in fancontrol")
+    text = text.replace(old_eth, new_eth, 1)
+
+# 2. Keep pwm1_enable=2 (pwm_enable_reg_enable) so Pin 13 (pwm0) actively drives 0 ns LOW when stopped
+old_en = '\t[ -n "$path" ] && write_file "$path" 1 || true'
+new_en = '\t[ -n "$path" ] && { write_file "$path" 2 || write_file "$path" 1 || true; }'
+if old_en not in text:
+    raise SystemExit("ERROR: Could not find pwm1_enable write in set_manual_control()")
+text = text.replace(old_en, new_en, 1)
+
+# 3. Ensure startup/off state immediately applies policy=user_space and pwm1_enable=2
+old_off = '\t\tif is_uint "$current_pwm_percent" && [ "$current_pwm_percent" -gt 0 ]; then'
+new_off = '\t\tif { is_uint "$current_pwm_percent" && [ "$current_pwm_percent" -gt 0 ]; } || [ "$(read_file "$(pwm_enable_path)")" != "2" ] || [ "$(read_file "$(thermal_policy_path)")" != "user_space" ]; then'
+if old_off not in text:
+    raise SystemExit("ERROR: Could not find off-state check in auto_once()")
+text = text.replace(old_off, new_off, 1)
+
+p.write_text(text, encoding="utf-8")
+print("OK: Patched fancontrol for TR3600 (mdio_bus:01 + pwm1_enable=2)")
+PYEOF
+sh -n "${FANCTL_BIN}"
+echo "OK: Verified syntax of patched ${FANCTL_BIN}"
 
 echo "=== [5/6] Install custom rootfs overlay files ==="
 rm -rf "${OPENWRT_DIR}/files"

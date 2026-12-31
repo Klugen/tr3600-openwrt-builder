@@ -1,6 +1,6 @@
 # Cudy TR3600 v1 OpenWrt 云编译工程（原厂双分区 + Nikki/mihomo）
 
-本项目用于在 **GitHub Actions** 上一键云编译适配 **Cudy TR3600 v1**（MediaTek MT7987B + MT7990 Wi-Fi 7）的 **OpenWrt 官方最新 `main` 分支** 固件（也支持切换为 `openwrt-25.12`）：
+本项目用于在 **GitHub Actions** 上一键云编译适配 **Cudy TR3600 v1**（MediaTek MT7987B + MT7990 Wi-Fi 7）的 **OpenWrt 25.12 稳定分支** 固件（实测 Linux 6.12 无线稳定；也支持手动切换 `main`）：
 - **保留原厂 U-Boot 与 A/B 双分区（Dual Image / NMBM）布局**，可直接从 Cudy 官方过渡固件升级，无需刷第三方 U-Boot。
 - 内置双启动内核补丁 `999-ubi-add-configurable-rootdev.patch` 及双槽位 `sysupgrade` 升级钩子，并配有 **编译前配置校验** + **编译后内核二进制强校验门禁**（确保补丁真实编入镜像后才发布）。
 - 预编译集成 **Nikki（mihomo 原生透明代理）** 与完整 `TProxy` / `TUN` 内核模块，方便直接承接树莓派上的 `mihomo` 配置。
@@ -12,7 +12,7 @@
 - **默认后台地址**：`http://192.168.6.1`（避免与常见光猫/酒店 `192.168.1.1` 冲突）
 - **主机名 / 时区 / 语言**：`TR3600` / `Asia/Taipei`（台湾 UTC+8） / 简体中文 + Argon 主题
 - **核心代理组件**：`nikki`、`luci-app-nikki`、`luci-i18n-nikki-zh-cn`、`kmod-nft-tproxy`、`kmod-nft-socket`、`kmod-tun`、`kmod-inet-diag`（默认关闭防火墙硬件卸载，防止 TProxy 漏流量）
-- **温度监控与风扇调速**：`kmod-hwmon-core`、`kmod-hwmon-pwmfan`、`luci-app-temp-status`（**状态 → 概览** 实时查看 CPU/Wi-Fi 温度）、`luci-app-fancontrol`（**系统 → 风扇控制** 自定义启停温度曲线或手动切换静音/强冷，默认保持 `system` 内核自动温控）
+- **温度监控与风扇调速**：`kmod-hwmon-core`、`kmod-hwmon-pwmfan`、`luci-app-temp-status`（**状态 → 概览** 实时查看 CPU/Wi-Fi/2.5G 网口温度）、`luci-app-fancontrol`（已修正 DTS 绑定 TR3600 真实风扇引脚 `pwm0 / Pin 13` 实现原生 20kHz 多档 PWM 调速，并适配 `mdio_bus:01` 与主动低电平防悬空，首次开机默认启用 `auto` 60°C 停转 / 65°C 起转静音曲线）
 - **USB 扩展**：
   - 手机/随身 Wi-Fi 共享网络：RNDIS、CDC_NCM、CDC_Ether、CDC_MBIM、QMI_WWAN、iPhone (`ipheth`)
   - 外接存储共享：`ext4` / `exfat` / `ntfs3` / `vfat` + `block-mount` + `Samba4`
@@ -58,7 +58,7 @@ git push -u origin main
 ### 3. 启动云编译
 1. 打开你的 GitHub 仓库页面，点击顶部 **Actions**。
 2. 左侧选择 **Build Cudy TR3600 v1 OpenWrt**。
-3. 点击右侧 **Run workflow**（默认分支 `main`、PR 自动检测 `auto`：若上游已合入则直接用纯官方源码，未合入时 `main` 自动拉取官方 PR `#24581`，`openwrt-25.12` 自动拉取 `#24596`），点击绿色按钮开始编译。
+3. 点击右侧 **Run workflow**（默认稳定分支 `openwrt-25.12`、PR 自动检测 `auto`：若上游已合入则直接用纯官方源码，未合入时 `openwrt-25.12` 自动拉取官方 PR `#24596`，`main` 自动拉取 `#24581`），点击绿色按钮开始编译。
 4. 观察进度：
    - 前 5~10 分钟会执行 `Apply TR3600 dual-boot patches...` 和 `Verify .config (Fail-Fast)`，全部绿勾说明目标机型与所有包配置正确；
    - 全量编译约需 1~2 小时（后续有 ccache 会显著加快）；

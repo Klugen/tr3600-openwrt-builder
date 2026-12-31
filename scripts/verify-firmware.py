@@ -51,8 +51,8 @@ def align4(val: int) -> int:
     return (val + 3) & ~3
 
 
-def extract_fit_kernel_payload(fit_bytes: bytes) -> tuple[bytes, str]:
-    """Parse FDT FIT image and return (kernel_data, compression_type) for images/kernel-1."""
+def extract_fit_payloads(fit_bytes: bytes) -> tuple[bytes, str, bytes | None]:
+    """Parse FDT FIT image and return (kernel_data, compression_type, fdt_data)."""
     if len(fit_bytes) < 40:
         raise ValueError("Kernel FIT image is too small")
 
@@ -64,6 +64,7 @@ def extract_fit_kernel_payload(fit_bytes: bytes) -> tuple[bytes, str]:
     node_stack: list[str] = []
     kernel_data: bytes | None = None
     kernel_comp: str = "none"
+    fdt_data: bytes | None = None
 
     while pos < len(fit_bytes):
         (token,) = struct.unpack(">I", fit_bytes[pos : pos + 4])
@@ -86,12 +87,15 @@ def extract_fit_kernel_payload(fit_bytes: bytes) -> tuple[bytes, str]:
             str_end = fit_bytes.index(b"\x00", off_dt_strings + nameoff)
             prop_name = fit_bytes[off_dt_strings + nameoff : str_end].decode("ascii", errors="replace")
 
-            # Match /images/kernel-1 (or /images/kernel@1)
-            if len(node_stack) >= 3 and node_stack[1] == "images" and node_stack[2].startswith("kernel"):
-                if prop_name == "data":
-                    kernel_data = prop_val
-                elif prop_name == "compression":
-                    kernel_comp = prop_val.rstrip(b"\x00").decode("ascii", errors="replace")
+            # Match /images/kernel-1 and /images/fdt-1
+            if len(node_stack) >= 3 and node_stack[1] == "images":
+                if node_stack[2].startswith("kernel"):
+                    if prop_name == "data":
+                        kernel_data = prop_val
+                    elif prop_name == "compression":
+                        kernel_comp = prop_val.rstrip(b"\x00").decode("ascii", errors="replace")
+                elif node_stack[2].startswith("fdt") and prop_name == "data":
+                    fdt_data = prop_val
         elif token == FDT_NOP:
             continue
         elif token == FDT_END:
@@ -102,7 +106,59 @@ def extract_fit_kernel_payload(fit_bytes: bytes) -> tuple[bytes, str]:
     if kernel_data is None:
         raise ValueError("Could not find /images/kernel* data property in FIT image")
 
-    return kernel_data, kernel_comp
+    return kernel_data, kernel_comp, fdt_data
+
+
+def verify_dtb_fan_pwm0(fdt_bytes: bytes | None) -> list[str]:
+    """Verify compiled DTB binds /pwm-fan to PWM channel 0 (Pin 13 / pwm0)."""
+    errors: list[str] = []
+    if not fdt_bytes or len(fdt_bytes) < 40:
+        return ["Missing or invalid /images/fdt-1 DTB inside kernel FIT"]
+
+    magic, _, off_dt_struct, off_dt_strings = struct.unpack(">IIII", fdt_bytes[:16])
+    if magic != FDT_MAGIC:
+        return [f"Invalid DTB magic 0x{magic:08x}"]
+
+    pos = off_dt_struct
+    node_stack: list[str] = []
+    fan_pwms: bytes | None = None
+
+    while pos < len(fdt_bytes):
+        (token,) = struct.unpack(">I", fdt_bytes[pos : pos + 4])
+        pos += 4
+        if token == FDT_BEGIN_NODE:
+            end_name = fdt_bytes.index(b"\x00", pos)
+            name = fdt_bytes[pos:end_name].decode("ascii", errors="replace")
+            pos = align4(end_name + 1)
+            node_stack.append(name)
+        elif token == FDT_END_NODE:
+            if node_stack:
+                node_stack.pop()
+        elif token == FDT_PROP:
+            prop_len, nameoff = struct.unpack(">II", fdt_bytes[pos : pos + 8])
+            pos += 8
+            prop_val = fdt_bytes[pos : pos + prop_len]
+            pos = align4(pos + prop_len)
+            str_end = fdt_bytes.index(b"\x00", off_dt_strings + nameoff)
+            prop_name = fdt_bytes[off_dt_strings + nameoff : str_end].decode("ascii", errors="replace")
+            if len(node_stack) == 2 and node_stack[1] == "pwm-fan" and prop_name == "pwms":
+                fan_pwms = prop_val
+        elif token == FDT_NOP:
+            continue
+        elif token == FDT_END:
+            break
+
+    if not fan_pwms or len(fan_pwms) < 12:
+        return ["Could not find /pwm-fan/pwms property in compiled DTB"]
+
+    cells = struct.unpack(f">{len(fan_pwms) // 4}I", fan_pwms)
+    pwm_channel = cells[1]
+    if pwm_channel == 0:
+        print(f"  [OK]   DTB /pwm-fan uses PWM channel 0 (Pin 13 / pwm0), period={cells[2]} ns")
+    else:
+        print(f"  [FAIL] DTB /pwm-fan uses PWM channel {pwm_channel} (expected 0 / Pin 13)", file=sys.stderr)
+        errors.append(f"DTB /pwm-fan uses wrong PWM channel {pwm_channel} (expected 0 / Pin 13)")
+    return errors
 
 
 def decompress_kernel(data: bytes, compression: str) -> bytes:
@@ -189,10 +245,20 @@ def verify_rootfs(root_bytes: bytes, intermediate_mode: bool) -> list[str]:
                     print("  [OK]   luci-app-temp-status files present in rootfs")
                 else:
                     errors.append("Missing luci-app-temp-status files in rootfs")
-                if any("fancontrol" in f for f in files_set):
-                    print("  [OK]   luci-app-fancontrol files present in rootfs")
-                else:
-                    errors.append("Missing luci-app-fancontrol files in rootfs")
+                if check_file("/usr/bin/fancontrol"):
+                    fanctl = subprocess.check_output(
+                        [unsquashfs, "-cat", str(sq_path), "usr/bin/fancontrol"],
+                        text=True,
+                        stderr=subprocess.PIPE,
+                    )
+                    if "mdio_bus:01" in fanctl:
+                        print("  [OK]   /usr/bin/fancontrol patched for TR3600 mdio_bus:01 sensor")
+                    else:
+                        errors.append("/usr/bin/fancontrol missing TR3600 mdio_bus:01 sensor patch")
+                    if 'write_file "$path" 2' in fanctl:
+                        print("  [OK]   /usr/bin/fancontrol patched for active-low pwm1_enable=2")
+                    else:
+                        errors.append("/usr/bin/fancontrol missing pwm1_enable=2 patch")
     else:
         print("  [INFO] unsquashfs not available; running compressed XZ stream scan fallback")
         corpus = bytearray()
@@ -209,7 +275,9 @@ def verify_rootfs(root_bytes: bytes, intermediate_mode: bool) -> list[str]:
 
         required_markers = [b"/dev/ubi0_0 0 0x80000 0x80000 1", b"dual_boot.current_slot"]
         if not intermediate_mode:
-            required_markers.extend([b"192.168.6.1", b"Asia/Taipei", b"nikki", b"temp-status", b"fancontrol"])
+            required_markers.extend(
+                [b"192.168.6.1", b"Asia/Taipei", b"nikki", b"temp-status", b"fancontrol", b"mdio_bus:01"]
+            )
 
         for marker in required_markers:
             if marker in corpus:
@@ -264,7 +332,7 @@ def main() -> int:
         print(f"  [WARN] RootFS size ({root_mib:.2f} MiB) exceeds default 29.5 MiB slot volume; UBI will dynamically resize if free LEBs allow.")
 
     print("=== Checking 999-ubi-add-configurable-rootdev.patch symbols in kernel binary ===")
-    kdata, kcomp = extract_fit_kernel_payload(kernel_fit)
+    kdata, kcomp, fdt_data = extract_fit_payloads(kernel_fit)
     decompressed_kernel = decompress_kernel(kdata, kcomp)
     print(f"  [OK]   Decompressed kernel ({kcomp}): {len(decompressed_kernel) / (1024 * 1024):.2f} MiB")
 
@@ -274,6 +342,10 @@ def main() -> int:
         else:
             print(f"  [FAIL] kernel symbol missing: {sym.decode()}", file=sys.stderr)
             errors.append(f"Missing kernel patch symbol: {sym.decode()}")
+
+    if not args.intermediate:
+        print("=== Checking compiled DTB /pwm-fan hardware channel ===")
+        errors.extend(verify_dtb_fan_pwm0(fdt_data))
 
     print("=== Checking rootfs dual-boot & customization markers ===")
     errors.extend(verify_rootfs(root_sqfs, intermediate_mode=args.intermediate))

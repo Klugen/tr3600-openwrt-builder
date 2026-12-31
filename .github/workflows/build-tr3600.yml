@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       openwrt_branch:
-        description: "OpenWrt 官方 Git 分支（默认 main 最新主干，也可填 openwrt-25.12）"
+        description: "OpenWrt 官方 Git 分支（默认 openwrt-25.12 实测稳定版，也可填 main）"
         required: true
-        default: "main"
+        default: "openwrt-25.12"
         type: string
       openwrt_pr:
         description: "上游未合并 TR3600 时拉取的 PR（auto: main->24581, 25.12->24596；填 none 跳过）"
@@ -169,7 +169,7 @@ jobs:
           Hostname: TR3600
           Timezone: Asia/Taipei (CST-8)
           Dual-Boot Kernel Patch: 999-ubi-add-configurable-rootdev.patch (verified)
-          Included Core Features: Nikki (mihomo), TProxy/TUN kmods, Thermal & Fan Control (temp-status + fancontrol), USB Tethering, USB Storage + Samba4, ttyd, Argon Theme
+          Included Core Features: Nikki (mihomo), TProxy/TUN kmods, Native pwm0 (Pin 13) Fan Control (mdio_bus:01 + temp-status + fancontrol), USB Tethering, USB Storage + Samba4, ttyd, Argon Theme
           EOF
 
           cat dist/build-info.txt
@@ -198,7 +198,7 @@ jobs:
             - **默认系统设置**：主机名 `TR3600`、时区 `Asia/Taipei`（台湾）、中文 LuCI + Argon 主题、硬件卸载默认关闭（确保 TProxy/TUN 正常）
             - **已预装核心功能**：
               - `Nikki`（`nikki` + `luci-app-nikki` + `kmod-nft-tproxy` + `kmod-tun` + `kmod-inet-diag`）
-              - 实时温度监控与风扇调速（`kmod-hwmon-pwmfan` + `luci-app-temp-status` + `luci-app-fancontrol`，默认保持内核温控，可在网页自定义曲线或切静音/强冷）
+              - 实时温度监控与原生 20kHz PWM 风扇调速（已修正 DTS 为真实 `pwm0 / Pin 13`，`luci-app-temp-status` + `luci-app-fancontrol` 已适配 2.5G 网口 `mdio_bus:01` 与主动低电平防悬空，首次开机默认启用 `auto` 静音温控曲线）
               - USB 共享网络驱动（RNDIS / CDC_NCM / CDC_Ether / MBIM / QMI / iPhone）
               - USB 存储与局域网共享（`ext4` / `exfat` / `ntfs3` + `Samba4`）
               - `luci-app-ttyd` 网页终端及常用排查工具（`curl` / `nano` / `htop` / `sftp` / `tcpdump` / `iperf3`）

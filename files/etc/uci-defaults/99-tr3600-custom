@@ -25,4 +25,13 @@ uci set firewall.@defaults[0].flow_offloading='0'
 uci set firewall.@defaults[0].flow_offloading_hw='0'
 uci commit firewall
 
+# 5. Enable automatic silent fan control (4-sensor preset: stop <60C, start >=65C)
+if [ -x /etc/init.d/fancontrol ] && [ -f /etc/config/fancontrol ]; then
+	uci set fancontrol.settings.mode='auto'
+	uci set fancontrol.settings.auto_profile='preset'
+	uci set fancontrol.settings.interval='3'
+	uci commit fancontrol
+	/etc/init.d/fancontrol enable
+fi
+
 exit 0
