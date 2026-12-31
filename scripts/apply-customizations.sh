@@ -18,7 +18,9 @@ fi
 
 if ! grep -q "define Device/cudy_tr3600-v1" "${FILOGIC_MK}"; then
 	echo "ERROR: Target 'cudy_tr3600-v1' not found in ${FILOGIC_MK}." >&2
-	echo "Please verify that your chosen OpenWrt branch includes Cudy TR3600 v1 (PR #41556)." >&2
+	echo "Candidate 'tr3600' lines in filogic.mk:" >&2
+	grep -in "tr3600" "${FILOGIC_MK}" >&2 || echo "  (none)" >&2
+	echo "Please verify that your chosen OpenWrt branch or PR (#24581 for main / #24596 for openwrt-25.12) includes Cudy TR3600 v1." >&2
 	exit 1
 fi
 echo "OK: Found Device/cudy_tr3600-v1 in filogic.mk"
@@ -30,22 +32,31 @@ if [ ! -f "${PATCH_SRC}" ]; then
 	exit 1
 fi
 
-PATCH_DIR="${OPENWRT_DIR}/target/linux/mediatek/patches-6.12"
-if [ ! -d "${PATCH_DIR}" ]; then
+KVER="$(sed -n 's/^KERNEL_PATCHVER:=//p' "${OPENWRT_DIR}/target/linux/mediatek/Makefile" | head -n 1 | tr -d '[:space:]')"
+PATCH_DIR=""
+if [ -n "${KVER}" ] && [ -d "${OPENWRT_DIR}/target/linux/mediatek/patches-${KVER}" ]; then
+	PATCH_DIR="${OPENWRT_DIR}/target/linux/mediatek/patches-${KVER}"
+elif [ -d "${OPENWRT_DIR}/target/linux/mediatek/patches-6.12" ]; then
+	PATCH_DIR="${OPENWRT_DIR}/target/linux/mediatek/patches-6.12"
+else
 	PATCH_DIR="$(find "${OPENWRT_DIR}/target/linux/mediatek" -maxdepth 1 -type d -name 'patches-6.*' | sort -V | tail -n 1)"
 fi
 if [ -z "${PATCH_DIR}" ] || [ ! -d "${PATCH_DIR}" ]; then
-	echo "ERROR: Could not locate mediatek kernel patches directory." >&2
+	echo "ERROR: Could not locate mediatek kernel patches directory (KERNEL_PATCHVER=${KVER:-unknown})." >&2
 	exit 1
 fi
-echo "Using kernel patch directory: ${PATCH_DIR}"
+echo "Detected KERNEL_PATCHVER=${KVER:-unknown}; using patch directory: ${PATCH_DIR}"
+
+GENERIC_PATCH_DIR="${OPENWRT_DIR}/target/linux/generic/patches-${KVER:-6.12}"
+CHECK_DIRS=("${PATCH_DIR}")
+[ -d "${GENERIC_PATCH_DIR}" ] && CHECK_DIRS+=("${GENERIC_PATCH_DIR}")
 
 HAS_ROOTFS_VOL=0
 HAS_BOOT_PARAM=0
-if grep -rq "rootfs_volume" "${OPENWRT_DIR}/target/linux/mediatek/patches-"* "${OPENWRT_DIR}/target/linux/generic/patches-"* 2>/dev/null; then
+if grep -rq "rootfs_volume" "${CHECK_DIRS[@]}" 2>/dev/null; then
 	HAS_ROOTFS_VOL=1
 fi
-if grep -rq "boot_param\.c" "${OPENWRT_DIR}/target/linux/mediatek/patches-"* "${OPENWRT_DIR}/target/linux/generic/patches-"* 2>/dev/null; then
+if grep -rq "boot_param\.c" "${CHECK_DIRS[@]}" 2>/dev/null; then
 	HAS_BOOT_PARAM=1
 fi
 

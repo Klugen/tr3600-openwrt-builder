@@ -1,6 +1,6 @@
 # Cudy TR3600 v1 OpenWrt 云编译工程（原厂双分区 + Nikki/mihomo）
 
-本项目用于在 **GitHub Actions** 上一键云编译适配 **Cudy TR3600 v1**（MediaTek MT7987B + MT7990 Wi-Fi 7）的 **OpenWrt 25.12** 固件：
+本项目用于在 **GitHub Actions** 上一键云编译适配 **Cudy TR3600 v1**（MediaTek MT7987B + MT7990 Wi-Fi 7）的 **OpenWrt 官方最新 `main` 分支** 固件（也支持切换为 `openwrt-25.12`）：
 - **保留原厂 U-Boot 与 A/B 双分区（Dual Image / NMBM）布局**，可直接从 Cudy 官方过渡固件升级，无需刷第三方 U-Boot。
 - 内置双启动内核补丁 `999-ubi-add-configurable-rootdev.patch` 及双槽位 `sysupgrade` 升级钩子，并配有 **编译前配置校验** + **编译后内核二进制强校验门禁**（确保补丁真实编入镜像后才发布）。
 - 预编译集成 **Nikki（mihomo 原生透明代理）** 与完整 `TProxy` / `TUN` 内核模块，方便直接承接树莓派上的 `mihomo` 配置。
@@ -57,7 +57,7 @@ git push -u origin main
 ### 3. 启动云编译
 1. 打开你的 GitHub 仓库页面，点击顶部 **Actions**。
 2. 左侧选择 **Build Cudy TR3600 v1 OpenWrt**。
-3. 点击右侧 **Run workflow**（保持默认分支 `openwrt-25.12`、勾选发布 Release 与 ccache），点击绿色按钮开始编译。
+3. 点击右侧 **Run workflow**（默认分支 `main`、PR 自动检测 `auto`：若上游已合入则直接用纯官方源码，未合入时 `main` 自动拉取官方 PR `#24581`，`openwrt-25.12` 自动拉取 `#24596`），点击绿色按钮开始编译。
 4. 观察进度：
    - 前 5~10 分钟会执行 `Apply TR3600 dual-boot patches...` 和 `Verify .config (Fail-Fast)`，全部绿勾说明目标机型与所有包配置正确；
    - 全量编译约需 1~2 小时（后续有 ccache 会显著加快）；

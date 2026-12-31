@@ -4,9 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       openwrt_branch:
-        description: "OpenWrt Git 分支（默认 openwrt-25.12）"
+        description: "OpenWrt 官方 Git 分支（默认 main 最新主干，也可填 openwrt-25.12）"
         required: true
-        default: "openwrt-25.12"
+        default: "main"
+        type: string
+      openwrt_pr:
+        description: "上游未合并 TR3600 时拉取的 PR（auto: main->24581, 25.12->24596；填 none 跳过）"
+        required: false
+        default: "auto"
         type: string
       publish_release:
         description: "编译并验包通过后自动发布到 GitHub Releases"
@@ -51,12 +56,48 @@ jobs:
 
       - name: Clone OpenWrt source
         run: |
-          git clone --depth 1 --branch "${{ inputs.openwrt_branch }}" https://github.com/openwrt/openwrt.git openwrt
-          OPENWRT_REV="$(git -C openwrt rev-parse --short HEAD)"
+          BRANCH="${{ inputs.openwrt_branch }}"
+          PR_INPUT="${{ inputs.openwrt_pr }}"
+
+          git clone --filter=blob:none --branch "${BRANCH}" https://github.com/openwrt/openwrt.git openwrt
+          cd openwrt
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          APPLIED_PR="none"
+          if grep -q "define Device/cudy_tr3600-v1" target/linux/mediatek/image/filogic.mk; then
+            echo "OK: Upstream branch '${BRANCH}' already includes cudy_tr3600-v1."
+          else
+            TARGET_PR="${PR_INPUT}"
+            if [ "${TARGET_PR}" = "auto" ]; then
+              case "${BRANCH}" in
+                main|master) TARGET_PR="24581" ;;
+                openwrt-25.12*) TARGET_PR="24596" ;;
+                *) TARGET_PR="24581" ;;
+              esac
+            fi
+
+            if [ -n "${TARGET_PR}" ] && [ "${TARGET_PR}" != "none" ] && [ "${TARGET_PR}" != "0" ]; then
+              echo "Upstream '${BRANCH}' does not contain cudy_tr3600-v1 yet; fetching OpenWrt PR #${TARGET_PR}..."
+              git fetch origin "pull/${TARGET_PR}/head:tr3600-pr"
+              if git merge --no-edit tr3600-pr; then
+                echo "OK: Cleanly merged PR #${TARGET_PR} onto ${BRANCH}"
+                APPLIED_PR="PR#${TARGET_PR} (merged)"
+              else
+                echo "WARN: Merge conflict with latest ${BRANCH}; falling back to PR #${TARGET_PR} head commit"
+                git merge --abort || true
+                git checkout tr3600-pr
+                APPLIED_PR="PR#${TARGET_PR} (checkout)"
+              fi
+            fi
+          fi
+
+          OPENWRT_REV="$(git rev-parse --short HEAD)"
           BUILD_DATE="$(TZ=Asia/Taipei date +%Y%m%d-%H%M)"
           echo "OPENWRT_REV=${OPENWRT_REV}" >> "$GITHUB_ENV"
+          echo "APPLIED_PR=${APPLIED_PR}" >> "$GITHUB_ENV"
           echo "BUILD_TAG=${BUILD_DATE}-${OPENWRT_REV}" >> "$GITHUB_ENV"
-          echo "Cloned OpenWrt ${{ inputs.openwrt_branch }} @ ${OPENWRT_REV}"
+          echo "Ready: OpenWrt ${BRANCH} @ ${OPENWRT_REV} (PR: ${APPLIED_PR})"
 
       - name: Restore ccache
         if: ${{ inputs.enable_ccache }}
@@ -121,6 +162,7 @@ jobs:
           Device: Cudy TR3600 v1 (MediaTek MT7987B + MT7990)
           OpenWrt Branch: ${{ inputs.openwrt_branch }}
           OpenWrt Commit: ${OPENWRT_REV}
+          Applied TR3600 PR: ${APPLIED_PR}
           Build Tag: ${BUILD_TAG}
           Firmware File: ${FW_BASENAME}
           Default LAN IP: 192.168.6.1
@@ -150,7 +192,7 @@ jobs:
           body: |
             ## Cudy TR3600 v1 OpenWrt 固件（双分区兼容 + Nikki/mihomo）
 
-            - **底层版本**：OpenWrt `${{ inputs.openwrt_branch }}` (`${{ env.OPENWRT_REV }}`)
+            - **底层版本**：OpenWrt `${{ inputs.openwrt_branch }}` (`${{ env.OPENWRT_REV }}`，PR 补丁：`${{ env.APPLIED_PR }}`)
             - **引导布局**：保留原厂 U-Boot + 双分区 UBI（已通过 `verify-firmware.py` 内核二进制校验，确认 `999-ubi-add-configurable-rootdev.patch` 全部 13 项符号与双槽位升级脚本均已编入）
             - **默认管理地址**：`http://192.168.6.1`（无密码，首次登录请立即设置 root 密码）
             - **默认系统设置**：主机名 `TR3600`、时区 `Asia/Taipei`（台湾）、中文 LuCI + Argon 主题、硬件卸载默认关闭（确保 TProxy/TUN 正常）
